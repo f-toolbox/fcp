@@ -2,7 +2,14 @@
 
 All notable changes to `fcp` are documented here.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-16
+
+### Added
+
+- `--reflink[=auto|always|never]` clones same-filesystem copies with the Linux
+  `FICLONE` ioctl when supported, with automatic fallback to the regular copy
+  engine. Atomic overwrites and metadata preservation still apply to cloned
+  files.
 
 ### Changed
 

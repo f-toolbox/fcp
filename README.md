@@ -43,6 +43,7 @@ fcp [OPTION]... -t DIRECTORY SOURCE...
 -n, --no-clobber            do not overwrite an existing file
 -u, --update                copy only when SOURCE is newer than DEST
 -p, --preserve[=ATTR_LIST]  preserve attributes (default: all)
+    --reflink[=WHEN]        clone data with FICLONE (auto, always, never)
 -b, --backup[=CONTROL]      back up each destination that would be overwritten
 -S, --suffix=SUFFIX         override the usual backup suffix
 -v, --verbose               explain what is being done
@@ -71,6 +72,10 @@ fcp --json -t /tmp/objects build/*.o
 
 - Independent files are copied by a worker pool. A single large file is split
   into 1 MiB-aligned chunks so several threads keep the NVMe queue busy.
+- On same-filesystem copies, `--reflink=auto` (the default) tries `FICLONE`
+  first so btrfs/XFS files share extents instantly, then falls back to a
+  regular copy when reflinking is unsupported. `--reflink=always` fails unless
+  the clone succeeds, and `--reflink=never` disables cloning.
 - Data is copied with `copy_file_range(2)`, falling back to `pread`/`pwrite`
   when the kernel or filesystem refuses the range copy. Sparse files keep
   their holes via `SEEK_DATA`/`SEEK_HOLE`.

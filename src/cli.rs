@@ -7,12 +7,31 @@ use fmv_core::types::{parse_backup_control, parse_preserve, resolve_backup};
 pub const MAX_THREADS: usize = 256;
 pub const DEFAULT_MAX_THREADS: usize = 8;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReflinkMode {
+    Auto,
+    Always,
+    Never,
+}
+
+fn parse_reflink(value: Option<&str>) -> Result<ReflinkMode, String> {
+    match value {
+        None | Some("auto") => Ok(ReflinkMode::Auto),
+        Some("always") => Ok(ReflinkMode::Always),
+        Some("never") => Ok(ReflinkMode::Never),
+        Some(other) => Err(format!(
+            "invalid argument '{other}' for 'reflink': expected auto, always, or never"
+        )),
+    }
+}
+
 pub struct Options {
     pub overwrite: Overwrite,
     pub update: bool,
     pub recursive: bool,
     pub backup: Option<BackupOptions>,
     pub preserve: Preserve,
+    pub reflink: ReflinkMode,
     pub verbose: bool,
     pub json: bool,
     pub dry_run: bool,
@@ -126,6 +145,10 @@ fn parse_long(
                 Some(value) => parse_preserve(value)?,
                 None => Preserve::all(),
             };
+            Ok(None)
+        }
+        "reflink" => {
+            state.reflink = parse_reflink(inline_value)?;
             Ok(None)
         }
         "verbose" => {
@@ -244,6 +267,7 @@ struct ParseState {
     backup_control: Option<BackupControl>,
     suffix: Option<OsString>,
     preserve: Preserve,
+    reflink: ReflinkMode,
     verbose: bool,
     json: bool,
     dry_run: bool,
@@ -262,6 +286,7 @@ pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Invocation, St
         backup_control: None,
         suffix: None,
         preserve: Preserve::all(),
+        reflink: ReflinkMode::Auto,
         verbose: false,
         json: false,
         dry_run: false,
@@ -334,6 +359,7 @@ pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Invocation, St
         recursive: state.recursive,
         backup,
         preserve: state.preserve,
+        reflink: state.reflink,
         verbose: state.verbose,
         json: state.json,
         dry_run: state.dry_run,
@@ -358,6 +384,7 @@ Copy files and directories.
   -n, --no-clobber            do not overwrite an existing file
   -u, --update                copy only when SOURCE is newer than DEST
   -p, --preserve[=ATTR_LIST]  preserve attributes (default: all)
+      --reflink[=WHEN]        clone data with FICLONE (auto, always, never)
   -b, --backup[=CONTROL]      make a backup of each existing destination file
   -S, --suffix=SUFFIX         override the usual backup suffix
   -v, --verbose               explain what is being done
@@ -394,6 +421,10 @@ const BASH_COMPLETIONS: &str = r#"_fcp() {
         -j|--threads|-S|--suffix|--generate-completions|--preserve)
             return 0
             ;;
+        --reflink)
+            COMPREPLY=( $(compgen -W "auto always never" -- "$cur") )
+            return 0
+            ;;
         -b|--backup)
             COMPREPLY=( $(compgen -W "none off simple never existing nil numbered t" -- "$cur") )
             return 0
@@ -401,7 +432,7 @@ const BASH_COMPLETIONS: &str = r#"_fcp() {
     esac
 
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "-r -R --recursive -a --archive -f --force -i --interactive -n --no-clobber -u --update -p --preserve -b --backup -S --suffix -v --verbose --json --dry-run -t --target-directory -T --no-target-directory -j --threads --generate-completions -h --help -V --version" -- "$cur") )
+        COMPREPLY=( $(compgen -W "-r -R --recursive -a --archive -f --force -i --interactive -n --no-clobber -u --update -p --preserve -b --backup -S --suffix -v --verbose --json --dry-run --reflink -t --target-directory -T --no-target-directory -j --threads --generate-completions -h --help -V --version" -- "$cur") )
         return 0
     fi
 
@@ -423,6 +454,7 @@ _arguments \
     '(-p --preserve)'{-p,--preserve=}'[preserve attributes]:attributes:' \
     '(-b --backup -n --no-clobber)'{-b,--backup=}'[back up existing destination files]::control:(none off simple never existing nil numbered t)' \
     '(-S --suffix)'{-S,--suffix}'[override the usual backup suffix]:suffix:' \
+    '--reflink=[clone data with FICLONE]:when:(auto always never)' \
     '-v[explain what is being done]' \
     '--verbose[explain what is being done]' \
     '--json[emit machine-readable JSON events]' \
@@ -445,6 +477,7 @@ complete -c fcp -s i -l interactive -d 'Prompt before overwriting'
 complete -c fcp -s n -l no-clobber -d 'Do not overwrite an existing file'
 complete -c fcp -s u -l update -d 'Copy only when SOURCE is newer than DEST'
 complete -c fcp -s p -l preserve -x -d 'Preserve attributes'
+complete -c fcp -l reflink -x -a 'auto always never' -d 'Clone data with FICLONE'
 complete -c fcp -s b -l backup -x -a 'none off simple never existing nil numbered t' -d 'Make a backup of each existing destination file'
 complete -c fcp -s S -l suffix -r -d 'Override the usual backup suffix'
 complete -c fcp -s v -l verbose -d 'Explain what is being done'
@@ -577,6 +610,24 @@ mod tests {
         assert!(parse_args(&["--backup=bogus", "a", "b"]).is_err());
         assert!(parse_args(&["-b", "-n", "a", "b"]).is_err());
         assert!(parse_args(&["-nb", "a", "b"]).is_err());
+    }
+
+    #[test]
+    fn parses_reflink_mode() {
+        assert_eq!(run_options(&["a", "b"]).reflink, ReflinkMode::Auto);
+        assert_eq!(
+            run_options(&["--reflink", "a", "b"]).reflink,
+            ReflinkMode::Auto
+        );
+        assert_eq!(
+            run_options(&["--reflink=always", "a", "b"]).reflink,
+            ReflinkMode::Always
+        );
+        assert_eq!(
+            run_options(&["--reflink=never", "a", "b"]).reflink,
+            ReflinkMode::Never
+        );
+        assert!(parse_args(&["--reflink=bogus", "a", "b"]).is_err());
     }
 
     #[test]

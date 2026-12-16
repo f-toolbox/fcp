@@ -53,6 +53,17 @@ Attributes are
 and
 .BR all .
 .TP
+.B \-\-reflink [=\fIWHEN\fR]
+Clone data with the Linux
+.BR FICLONE (2)
+ioctl on the same filesystem. \fIWHEN\fR is
+.BR auto
+(the default; fall back to a regular copy when cloning is unsupported),
+.BR always
+(fail unless cloning succeeds), or
+.BR never
+(always copy data).
+.TP
 .BR \-b ", " \-\-backup [=\fICONTROL\fR]
 Back up each existing destination before replacing it. \fICONTROL\fR is one of
 .BR none / off ,

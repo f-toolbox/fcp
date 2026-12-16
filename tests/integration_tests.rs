@@ -664,3 +664,96 @@ fn rejects_copying_directory_through_symlink_into_itself() {
     assert!(stderr.contains("into itself"), "{stderr}");
     assert!(!dir.path.join("tree/sub/tree").exists());
 }
+
+#[test]
+fn reflink_modes_copy_content_and_never_leaves_partial_files() {
+    let dir = TestDir::new("reflink_modes");
+    let payload: Vec<u8> = (0..65536).map(|i| (i % 251) as u8).collect();
+    let source = dir.file("source.bin", &payload);
+    set_mtime(&source, 1_600_000_000);
+    let destination = dir.path.join("no-reflink.bin");
+
+    let output = run(
+        &[
+            "--reflink=never",
+            source.to_str().unwrap(),
+            destination.to_str().unwrap(),
+        ],
+        &dir.path,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(&destination).unwrap(), payload);
+    assert_eq!(fs::metadata(&destination).unwrap().mtime(), 1_600_000_000);
+
+    let auto_dest = dir.path.join("auto-reflink.bin");
+    let output = run(
+        &[
+            "--reflink=auto",
+            source.to_str().unwrap(),
+            auto_dest.to_str().unwrap(),
+        ],
+        &dir.path,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(&auto_dest).unwrap(), payload);
+
+    let always_dest = dir.path.join("always-reflink.bin");
+    let output = run(
+        &[
+            "--reflink=always",
+            source.to_str().unwrap(),
+            always_dest.to_str().unwrap(),
+        ],
+        &dir.path,
+    );
+    if output.status.success() {
+        assert_eq!(fs::read(&always_dest).unwrap(), payload);
+    } else {
+        assert!(!always_dest.exists());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot copy"), "{stderr}");
+    }
+
+    let leftovers: Vec<_> = fs::read_dir(&dir.path)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".fmv-tmp-"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "temp files left behind: {leftovers:?}"
+    );
+}
+
+#[test]
+fn reflink_always_fails_cleanly_across_devices() {
+    let dir = TestDir::new("reflink_cross");
+    let target_root = cross_device_target();
+    fs::create_dir_all(&target_root).unwrap();
+    if !cross_device_available(&dir.path, &target_root) {
+        return;
+    }
+    let source = dir.file("source.bin", b"payload");
+    let target = target_root.join(format!("reflink_cross_{}.bin", std::process::id()));
+    let _ = fs::remove_file(&target);
+
+    let output = run(
+        &[
+            "--reflink=always",
+            source.to_str().unwrap(),
+            target.to_str().unwrap(),
+        ],
+        &dir.path,
+    );
+    assert!(!output.status.success(), "{output:?}");
+    assert!(!target.exists());
+    let leftovers: Vec<_> = fs::read_dir(&target_root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".fmv-tmp-"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "temp files left behind: {leftovers:?}"
+    );
+}

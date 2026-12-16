@@ -1,5 +1,6 @@
 mod cli;
 mod ops;
+mod reflink;
 
 use std::process::ExitCode;
 

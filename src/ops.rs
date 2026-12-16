@@ -14,6 +14,7 @@ use fmv_core::copy::{self, CopyOutcome};
 use fmv_core::fsops;
 
 use crate::cli::{Options, Overwrite};
+use crate::reflink;
 
 struct CopyItem {
     source: PathBuf,
@@ -614,12 +615,13 @@ fn copy_file_job(
             options.preserve,
         )
     } else {
-        copy::copy_file(
+        reflink::copy_file(
             &job.source,
             &job.destination,
             options.overwrite == Overwrite::NoClobber,
             chunk_threads,
             options.preserve,
+            options.reflink,
         )
     };
 
@@ -1023,6 +1025,7 @@ mod tests {
             recursive: false,
             backup: None,
             preserve: fmv_core::types::Preserve::all(),
+            reflink: crate::cli::ReflinkMode::Auto,
             verbose: false,
             json: false,
             dry_run: false,
