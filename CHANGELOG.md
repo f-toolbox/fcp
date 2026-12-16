@@ -2,6 +2,13 @@
 
 All notable changes to `fcp` are documented here.
 
+## [0.2.1] - 2026-12-16
+
+### Changed
+
+- Updated dependencies (`fmv-core` 0.1.1) and repository metadata for the
+  `f-toolbox` organization.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

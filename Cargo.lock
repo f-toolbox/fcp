@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "fcp-rs"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fmv-core",
  "libc",
@@ -13,9 +13,9 @@ dependencies = [
 
 [[package]]
 name = "fmv-core"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f53bf74b8087c5ea754df28813aaa1316ab3116ef9c553016fa91c47b76c0a15"
+checksum = "0c4c514cbc8a6a83550a156295cf3f57595e4d7af332d5aa79d27e460a2764cd"
 dependencies = [
  "libc",
 ]
