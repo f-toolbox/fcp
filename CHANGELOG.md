@@ -6,7 +6,7 @@ All notable changes to `fcp` are documented here.
 
 ### Changed
 
-- Moved `fcp` into its own repository (`Sqrilizz/fcp`); it depends on the
+- Moved `fcp` into its own repository (`f-toolbox/fcp`); it depends on the
   published `fmv-core` crate from crates.io.
 
 ## [0.1.0] - 2026-12-16

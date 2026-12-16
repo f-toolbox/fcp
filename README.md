@@ -3,7 +3,7 @@
 Fast, multi-threaded file copier for Linux.
 
 `fcp` shares its copy, metadata, backup, and worker-pool engine with
-[`fmv`](https://github.com/Sqrilizz/fmv) through the
+[`fmv`](https://github.com/f-toolbox/fmv) through the
 [`fmv-core`](https://crates.io/crates/fmv-core) crate. It
 parallelizes independent files and splits large files into chunks across
 cores.

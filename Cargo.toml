@@ -6,7 +6,7 @@ rust-version = "1.88"
 description = "Fast multi-threaded file copier for Linux"
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/Sqrilizz/fcp"
+repository = "https://github.com/f-toolbox/fcp"
 keywords = ["cp", "copy", "recursive", "cli"]
 categories = ["command-line-utilities", "filesystem"]
 
