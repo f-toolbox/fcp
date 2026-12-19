@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-16",
+  "tool": "fcp",
+  "baseline": "GNU coreutils cp 9.12",
+  "environment": "12-core Linux 7.3.6, source tmpfs, destination btrfs/NVMe",
+  "runs": 5,
+  "warm_cache": true,
+  "scenarios": {
+    "cross_fs_1000x4KiB": {
+      "cp_ms": 20.8,
+      "fcp_ms": 17.5,
+      "speedup": 1.19
+    },
+    "cross_fs_256MiB": {
+      "cp_ms": 52.7,
+      "fcp_ms": 45.7,
+      "speedup": 1.15
+    },
+    "cross_fs_tree_100x20_archive": {
+      "cp_ms": 39.0,
+      "fcp_ms": 25.9,
+      "speedup": 1.51
+    },
+    "same_fs_tree_100x20_archive": {
+      "cp_ms": 14.0,
+      "fcp_ms": 10.8,
+      "speedup": 1.3
+    }
+  }
+}
