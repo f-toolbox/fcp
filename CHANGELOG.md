@@ -2,7 +2,13 @@
 
 All notable changes to `fcp` are documented here.
 
-## [Unreleased]
+## [0.2.2] - 2026-12-19
+
+### Added
+
+- `cargo binstall` metadata for prebuilt GNU and musl x86_64 Linux archives.
+- Unified `SHA256SUMS` release manifest; the release job verifies every
+  per-archive checksum before uploading.
 
 ### Changed
 

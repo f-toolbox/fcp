@@ -1,6 +1,6 @@
 [package]
 name = "fcp-rs"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.88"
 description = "Fast multi-threaded file copier for Linux"
@@ -18,3 +18,12 @@ path = "src/main.rs"
 fmv-core = "0.1.1"
 libc = "0.2.191"
 serde_json = "1.0.157"
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/fcp-v{ version }-x86_64-linux.tar.gz"
+bin-dir = "fcp-v{ version }-x86_64-linux/fcp"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-musl]
+pkg-url = "{ repo }/releases/download/v{ version }/fcp-v{ version }-x86_64-linux-musl.tar.gz"
+bin-dir = "fcp-v{ version }-x86_64-linux-musl/fcp"

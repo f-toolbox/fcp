@@ -14,6 +14,8 @@ From crates.io:
 
 ```bash
 cargo install fcp-rs
+# or install the prebuilt x86_64 Linux binary
+cargo binstall fcp-rs
 ```
 
 From source:
