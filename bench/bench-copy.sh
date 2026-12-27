@@ -10,6 +10,8 @@ SMALL_SIZE=${SMALL_SIZE:-4096}
 LARGE_MB=${LARGE_MB:-256}
 TREE_DIRS=${TREE_DIRS:-100}
 TREE_FILES=${TREE_FILES:-20}
+LARGE_TREE_DIRS=${LARGE_TREE_DIRS:-0}
+LARGE_TREE_FILES=${LARGE_TREE_FILES:-100}
 
 HOST_ROOT=${HOST_ROOT:-$HOME/.cache/fcpbench}
 TMP_ROOT=${TMP_ROOT:-${TMPDIR:-/tmp}/fcpbench}
@@ -73,3 +75,14 @@ SAME_CP="$CP -a $SAME_SRC $SAME_DST"
 SAME_FCP=""
 if [[ -n "$FCP" ]]; then SAME_FCP="$FCP -a $SAME_SRC $SAME_DST"; fi
 run_compare "same-fs tree, $TREE_DIRS dirs x $TREE_FILES files (archive mode)" "$SAME_PREP" "$SAME_CP" "$SAME_FCP"
+
+if ((LARGE_TREE_DIRS > 0)); then
+  LARGE_SRC="$TMP_ROOT/large-tree"
+  LARGE_DST="$HOST_ROOT/large-tree"
+  LARGE_PROTO="$TMP_ROOT/large-proto"
+  LARGE_PREP="rm -rf $LARGE_SRC $LARGE_DST $LARGE_PROTO; mkdir -p $LARGE_SRC $LARGE_PROTO; head -c $SMALL_SIZE /dev/urandom > $TMP_ROOT/large-one.bin; for ((f=0;f<$LARGE_TREE_FILES;f++)); do cp $TMP_ROOT/large-one.bin $LARGE_PROTO/f\$f.bin; done; for ((d=0;d<$LARGE_TREE_DIRS;d++)); do cp -r $LARGE_PROTO $LARGE_SRC/d\$d; done"
+  LARGE_CP="$CP -a $LARGE_SRC $LARGE_DST"
+  LARGE_FCP=""
+  if [[ -n "$FCP" ]]; then LARGE_FCP="$FCP -a $LARGE_SRC $LARGE_DST"; fi
+  run_compare "cross-fs large tree, $LARGE_TREE_DIRS dirs x $LARGE_TREE_FILES files (archive mode)" "$LARGE_PREP" "$LARGE_CP" "$LARGE_FCP"
+fi

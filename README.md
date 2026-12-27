@@ -76,6 +76,13 @@ fcp --sparse=always disk.img /mnt/images/
 
 - Independent files are copied by a worker pool. A single large file is split
   into 1 MiB-aligned chunks so several threads keep the NVMe queue busy.
+- Recursive copies stream file jobs to the workers through a bounded queue
+  while the tree is walked, so memory stays flat on large trees and directory
+  depth is not limited by the open file limit. Overwrite decisions (`-n`, `-u`,
+  `-i`) and prompts happen in the walking thread, in walk order.
+- Operands are processed in order: when a later operand targets the same
+  destination path as an earlier one (`fcp -r a/x b/x dest/`), the earlier
+  copy finishes first, and `-n`, `-u`, and `-i` apply to the files it wrote.
 - On same-filesystem copies, `--reflink=auto` (the default) tries `FICLONE`
   first so btrfs/XFS files share extents instantly, then falls back to a
   regular copy when reflinking is unsupported. `--reflink=always` fails unless
@@ -140,6 +147,9 @@ cargo build --release
 FCP=$PWD/target/release/fcp ./bench/bench-copy.sh
 ```
 
+Set `LARGE_TREE_DIRS=1000` (and optionally `LARGE_TREE_FILES`, default 100) to
+add a 100,000-file cross-filesystem tree scenario.
+
 ### Stability checks
 
 `scripts/stress-copy.sh` repeatedly copies a generated tree across filesystems
@@ -150,6 +160,9 @@ preserved hard links and symlinks, and leftover temporary files:
 cargo build --release
 FCP=$PWD/target/release/fcp FILES=2000 CYCLES=3 ./scripts/stress-copy.sh
 ```
+
+The generated tree includes a directory chain `DEPTH` levels deep (default 300),
+deeper than the 256-descriptor limit the script sets.
 
 CI runs the copy and move stress loops, GNU differential suites, and a nightly
 AddressSanitizer/LeakSanitizer pass over real cross-device operations.
@@ -169,6 +182,9 @@ Differences from GNU `cp` by design:
 - Overwrites replace the destination atomically instead of truncating it in
   place, so hard links to the previous destination keep the old contents.
 - Symbolic links are always copied as symlinks.
+- When two file operands share a basename (`fcp a/f b/f dest/`), the later one
+  overwrites the file just copied from the earlier one (subject to `-n`, `-u`,
+  and `-i`); GNU `cp` refuses with "will not overwrite just-created".
 
 Not implemented yet: `-L`/`-H` symlink dereferencing, `--update=UPDATE`
 values, `--no-preserve`, `--remove-destination`, `--parents`, `--link`,

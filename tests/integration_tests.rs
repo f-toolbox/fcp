@@ -903,3 +903,389 @@ fn sparse_mode_conflicts_with_reflink_always() {
     );
     assert!(!destination.exists());
 }
+
+fn snapshot(root: &Path) -> Vec<String> {
+    let mut entries = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().display().to_string();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let mode = meta.permissions().mode() & 0o7777;
+            if meta.is_symlink() {
+                let link = fs::read_link(&path).unwrap();
+                entries.push(format!("{relative} link {}", link.display()));
+            } else if meta.is_dir() {
+                entries.push(format!("{relative} dir {mode:o} {}", meta.mtime()));
+                pending.push(path);
+            } else {
+                let content = fs::read(&path).unwrap();
+                entries.push(format!(
+                    "{relative} file {mode:o} {} {} {}",
+                    meta.mtime(),
+                    meta.nlink(),
+                    String::from_utf8_lossy(&content)
+                ));
+            }
+        }
+    }
+    entries.sort();
+    entries
+}
+
+fn set_dir_mtime(path: &Path, seconds: u64) {
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+    File::open(path).unwrap().set_modified(time).unwrap();
+}
+
+fn build_wide_tree(dir: &TestDir) -> PathBuf {
+    let tree = dir.dir("wide");
+    for d in 0..50 {
+        let sub = tree.join(format!("d{d}"));
+        fs::create_dir(&sub).unwrap();
+        for f in 0..100 {
+            let path = sub.join(format!("f{f}"));
+            fs::write(&path, format!("{d}/{f}")).unwrap();
+            set_mtime(&path, 1_500_000_000 + f);
+        }
+        if d % 10 == 0 {
+            symlink(format!("f{d}"), sub.join("link")).unwrap();
+        }
+        set_dir_mtime(&sub, 1_450_000_000 + d);
+    }
+    tree
+}
+
+fn assert_wide_tree_copies_identically(dir: &TestDir, target: &Path) {
+    let tree = build_wide_tree(dir);
+    let expected = snapshot(&tree);
+    assert_eq!(expected.len(), 50 * 100 + 50 + 5);
+
+    let mut outputs = Vec::new();
+    for threads in ["1", "2", "8", "8"] {
+        let _ = fs::remove_dir_all(target);
+        let output = run(
+            &[
+                "-a",
+                "--json",
+                "-j",
+                threads,
+                tree.to_str().unwrap(),
+                target.to_str().unwrap(),
+            ],
+            &dir.path,
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(snapshot(target), expected, "-j {threads}");
+        outputs.push(output);
+    }
+    assert!(
+        outputs
+            .windows(2)
+            .all(|pair| pair[0].stdout == pair[1].stdout)
+    );
+    let events = json_events(&outputs[0]);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["event"], "copied");
+    assert_eq!(events[1]["copied"], 1);
+    assert_eq!(events[1]["failed"], 0);
+    fs::remove_dir_all(target).unwrap();
+}
+
+#[test]
+fn large_tree_copies_identically_across_thread_counts() {
+    let dir = TestDir::new("wide_same_fs");
+    let target = dir.path.join("copy");
+    assert_wide_tree_copies_identically(&dir, &target);
+}
+
+#[test]
+fn large_tree_copies_identically_across_thread_counts_across_devices() {
+    let dir = TestDir::new("wide_cross");
+    let target_root = cross_device_target();
+    fs::create_dir_all(&target_root).unwrap();
+    if !cross_device_available(&dir.path, &target_root) {
+        return;
+    }
+    let target = target_root.join(format!("wide_{}", std::process::id()));
+    assert_wide_tree_copies_identically(&dir, &target);
+}
+
+#[test]
+fn merge_into_existing_tree_respects_no_clobber_and_update() {
+    let dir = TestDir::new("merge_existing_tree");
+    for d in 0..20 {
+        for f in 0..50 {
+            let source = dir.file(&format!("src/d{d}/f{f}"), b"new");
+            set_mtime(&source, 1_600_000_000);
+            if f % 2 == 0 {
+                let existing = dir.file(&format!("dest/d{d}/f{f}"), b"old");
+                let seconds = if f % 4 == 0 {
+                    1_500_000_000
+                } else {
+                    1_700_000_000
+                };
+                set_mtime(&existing, seconds);
+            }
+        }
+    }
+
+    let output = run(
+        &["-rn", "-j", "8", "--json", "-T", "src", "dest"],
+        &dir.path,
+    );
+    assert!(output.status.success(), "{output:?}");
+    let events = json_events(&output);
+    assert_eq!(events[0]["event"], "copied");
+    assert_eq!(events[1]["copied"], 1);
+    for d in 0..20 {
+        for f in 0..50 {
+            let content = fs::read(dir.path.join(format!("dest/d{d}/f{f}"))).unwrap();
+            let expected: &[u8] = if f % 2 == 0 { b"old" } else { b"new" };
+            assert_eq!(content, expected, "-n d{d}/f{f}");
+        }
+    }
+
+    for d in 0..20 {
+        for f in (1..50).step_by(2) {
+            fs::remove_file(dir.path.join(format!("dest/d{d}/f{f}"))).unwrap();
+        }
+    }
+    let output = run(&["-ru", "-j", "8", "-T", "src", "dest"], &dir.path);
+    assert!(output.status.success(), "{output:?}");
+    for d in 0..20 {
+        for f in 0..50 {
+            let content = fs::read(dir.path.join(format!("dest/d{d}/f{f}"))).unwrap();
+            let expected: &[u8] = if f % 4 == 2 { b"old" } else { b"new" };
+            assert_eq!(content, expected, "-u d{d}/f{f}");
+        }
+    }
+
+    for d in 0..20 {
+        for f in 0..50 {
+            fs::write(dir.path.join(format!("dest/d{d}/f{f}")), b"old").unwrap();
+            set_mtime(&dir.path.join(format!("dest/d{d}/f{f}")), 1_700_000_000);
+        }
+    }
+    let output = run(&["-ru", "--json", "-T", "src", "dest"], &dir.path);
+    assert!(output.status.success(), "{output:?}");
+    let events = json_events(&output);
+    assert_eq!(events[0]["event"], "skipped");
+    assert_eq!(events[0]["reason"], "not newer");
+}
+
+#[test]
+fn overlapping_operands_copy_in_operand_order() {
+    let dir = TestDir::new("overlap_order");
+    dir.file("a/x/same", b"first");
+    dir.file("a/x/only_a", b"a");
+    let late = dir.file("b/x/same", b"second");
+    dir.file("b/x/only_b", b"b");
+    set_mtime(&late, 1_500_000_000);
+    dir.dir("dest");
+
+    let output = run(&["-rn", "--json", "a/x", "b/x", "dest"], &dir.path);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(dir.path.join("dest/x/same")).unwrap(), b"first");
+    assert_eq!(fs::read(dir.path.join("dest/x/only_b")).unwrap(), b"b");
+    let events = json_events(&output);
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0]["source"], "a/x");
+    assert_eq!(events[0]["event"], "copied");
+    assert_eq!(events[1]["source"], "b/x");
+    assert_eq!(events[1]["event"], "copied");
+    assert_eq!(events[2]["copied"], 2);
+
+    fs::remove_dir_all(dir.path.join("dest/x")).unwrap();
+    let output = run(&["-ru", "a/x", "b/x", "dest"], &dir.path);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(dir.path.join("dest/x/same")).unwrap(), b"first");
+
+    fs::remove_dir_all(dir.path.join("dest/x")).unwrap();
+    let output = run(&["-r", "a/x", "b/x", "dest"], &dir.path);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(dir.path.join("dest/x/same")).unwrap(), b"second");
+    assert_eq!(fs::read(dir.path.join("dest/x/only_a")).unwrap(), b"a");
+
+    fs::remove_dir_all(dir.path.join("dest/x")).unwrap();
+    let output = run_with_input(&["-ri", "a/x", "b/x", "dest"], &dir.path, b"n\n");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stderr.matches("overwrite").count(), 1, "{stderr}");
+    assert_eq!(fs::read(dir.path.join("dest/x/same")).unwrap(), b"first");
+}
+
+#[test]
+fn hardlinked_file_operands_with_same_name_keep_destination() {
+    let dir = TestDir::new("overlap_hardlink");
+    let first = dir.file("a/f", b"payload");
+    dir.dir("c");
+    fs::hard_link(&first, dir.path.join("c/f")).unwrap();
+    dir.dir("dest");
+
+    let output = run(&["-a", "a/f", "c/f", "dest"], &dir.path);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(dir.path.join("dest/f")).unwrap(), b"payload");
+}
+
+#[test]
+fn unreadable_files_report_errors_in_stable_order() {
+    let dir = TestDir::new("unreadable_order");
+    let target = dir.path.join("copy");
+
+    let mut reports = Vec::new();
+    for threads in ["1", "8", "8", "8"] {
+        let tree = dir.dir("tree");
+        for d in 0..8 {
+            for f in 0..80 {
+                dir.file(&format!("tree/d{d}/f{f}"), b"data");
+            }
+            let locked = dir.file(&format!("tree/d{d}/locked"), b"secret");
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        if File::open(tree.join("d0/locked")).is_ok() {
+            return;
+        }
+
+        let output = run(
+            &[
+                "-r",
+                "-j",
+                threads,
+                tree.to_str().unwrap(),
+                target.to_str().unwrap(),
+            ],
+            &dir.path,
+        );
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(stderr.lines().count(), 8, "{stderr}");
+        assert!(
+            stderr.lines().all(|line| line.contains("locked")),
+            "{stderr}"
+        );
+        assert_eq!(
+            snapshot(&target)
+                .iter()
+                .filter(|entry| entry.contains(" file "))
+                .count(),
+            8 * 80
+        );
+        reports.push(stderr);
+
+        fs::remove_dir_all(&tree).unwrap();
+        fs::remove_dir_all(&target).unwrap();
+    }
+    assert!(reports.windows(2).all(|pair| pair[0] == pair[1]));
+}
+
+#[test]
+fn read_only_directory_with_many_children_keeps_mode_and_mtime() {
+    let dir = TestDir::new("read_only_many");
+    let tree = dir.dir("tree");
+    let sealed = dir.dir("tree/sealed");
+    for f in 0..200 {
+        dir.file(&format!("tree/sealed/f{f}"), b"x");
+    }
+    dir.file("tree/sealed/inner/deep", b"y");
+    set_dir_mtime(&sealed, 1_400_000_000);
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).unwrap();
+    let target = dir.path.join("copy");
+
+    let output = run(
+        &["-a", tree.to_str().unwrap(), target.to_str().unwrap()],
+        &dir.path,
+    );
+    assert!(output.status.success(), "{output:?}");
+
+    let copied = target.join("sealed");
+    let meta = fs::metadata(&copied).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o7777, 0o555);
+    assert_eq!(meta.mtime(), 1_400_000_000);
+    assert_eq!(fs::read_dir(&copied).unwrap().count(), 201);
+    assert_eq!(fs::read(copied.join("inner/deep")).unwrap(), b"y");
+
+    fs::set_permissions(&copied, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn hardlink_set_spanning_directories_stays_linked() {
+    let dir = TestDir::new("hardlink_span");
+    let tree = dir.dir("tree");
+    for d in 0..20 {
+        for f in 0..100 {
+            dir.file(&format!("tree/d{d}/f{f}"), b"filler");
+        }
+    }
+    let first = dir.file("tree/d0/shared", b"shared payload");
+    for d in 1..20 {
+        fs::hard_link(&first, tree.join(format!("d{d}/shared"))).unwrap();
+    }
+    for d in 0..10 {
+        let pair = dir.file(&format!("tree/d{d}/pair"), format!("pair {d}").as_bytes());
+        fs::hard_link(&pair, tree.join(format!("d{}/pair", d + 10))).unwrap();
+    }
+    let target = dir.path.join("copy");
+
+    let output = run(
+        &[
+            "-a",
+            "-j",
+            "8",
+            tree.to_str().unwrap(),
+            target.to_str().unwrap(),
+        ],
+        &dir.path,
+    );
+    assert!(output.status.success(), "{output:?}");
+
+    let inode = fs::metadata(target.join("d0/shared")).unwrap().ino();
+    for d in 0..20 {
+        let meta = fs::metadata(target.join(format!("d{d}/shared"))).unwrap();
+        assert_eq!(meta.ino(), inode, "d{d}/shared is not linked");
+        assert_eq!(meta.nlink(), 20);
+    }
+    for d in 0..10 {
+        let first = fs::metadata(target.join(format!("d{d}/pair"))).unwrap();
+        let second = fs::metadata(target.join(format!("d{}/pair", d + 10))).unwrap();
+        assert_eq!(first.ino(), second.ino(), "pair {d} is not linked");
+        assert_eq!(first.nlink(), 2);
+    }
+    assert_eq!(
+        fs::read(target.join("d7/shared")).unwrap(),
+        b"shared payload"
+    );
+}
+
+#[test]
+fn deep_tree_copies_under_low_descriptor_limit() {
+    let dir = TestDir::new("deep_chain");
+    let tree = dir.dir("deep");
+    let mut leaf = tree.clone();
+    for _ in 0..400 {
+        leaf.push("d");
+    }
+    fs::create_dir_all(&leaf).unwrap();
+    fs::write(leaf.join("leaf"), b"bottom").unwrap();
+    let target = dir.path.join("copy");
+
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -n 64 && exec \"$0\" \"$@\"")
+        .arg(env!("CARGO_BIN_EXE_fcp"))
+        .arg("-r")
+        .arg(&tree)
+        .arg(&target)
+        .current_dir(&dir.path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    let mut copied = target.clone();
+    for _ in 0..400 {
+        copied.push("d");
+    }
+    assert_eq!(fs::read(copied.join("leaf")).unwrap(), b"bottom");
+}

@@ -25,6 +25,14 @@
       "cp_ms": 14.0,
       "fcp_ms": 10.8,
       "speedup": 1.3
+    },
+    "cross_fs_tree_1000x100_archive": {
+      "cp_ms": 2778,
+      "fcp_ms": 3267,
+      "speedup": 0.85,
+      "cp_max_rss_mib": 4.1,
+      "fcp_max_rss_mib": 4.1,
+      "note": "2026-12-27, Linux 7.3.9, LARGE_TREE_DIRS=1000, medians (cp 10 runs, fcp 20 runs) with sync before each run, background load average 6-9, run times 2.6-26 s from destination writeback stalls on btrfs. fcp 0.3.0 before streaming: 3713 ms median, 64 MiB max RSS in the same session"
     }
   }
 }

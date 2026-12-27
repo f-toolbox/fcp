@@ -755,3 +755,66 @@ fn cross_device_numbered_backup() {
         None,
     );
 }
+
+fn overlapping_operands(root: &Path) {
+    write_file(root, "a/x/same", b"first");
+    write_file(root, "a/x/only_a", b"a");
+    write_file(root, "b/x/same", b"second");
+    write_file(root, "b/x/only_b", b"b");
+    set_mtime(&root.join("b/x/same"), 1_500_000_000);
+    fs::create_dir(root.join("dest")).unwrap();
+}
+
+#[test]
+fn overlapping_operands_last_wins() {
+    compare_same_fs(
+        "overlap_last_wins",
+        overlapping_operands,
+        &["-r", "a/x", "b/x", "dest"],
+        None,
+    );
+}
+
+#[test]
+fn overlapping_operands_no_clobber_keeps_first() {
+    compare_same_fs(
+        "overlap_no_clobber",
+        overlapping_operands,
+        &["-rn", "a/x", "b/x", "dest"],
+        None,
+    );
+}
+
+#[test]
+fn overlapping_operands_update_sees_earlier_operand() {
+    compare_same_fs(
+        "overlap_update",
+        overlapping_operands,
+        &["-ru", "a/x", "b/x", "dest"],
+        None,
+    );
+}
+
+#[test]
+fn overlapping_operands_interactive_prompts_for_earlier_operand() {
+    compare_same_fs(
+        "overlap_interactive",
+        overlapping_operands,
+        &["-ri", "a/x", "b/x", "dest"],
+        Some(b"n\n"),
+    );
+}
+
+#[test]
+fn overlapping_file_operands_no_clobber_keeps_first() {
+    compare_same_fs(
+        "overlap_files_no_clobber",
+        |root| {
+            write_file(root, "a/f", b"first");
+            write_file(root, "b/f", b"second");
+            fs::create_dir(root.join("dest")).unwrap();
+        },
+        &["-n", "a/f", "b/f", "dest"],
+        None,
+    );
+}

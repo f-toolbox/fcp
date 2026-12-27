@@ -20,6 +20,14 @@ ACLs, SELinux labels where permitted, symbolic links, sparse file holes (see
 and hard links inside a copied tree are preserved by default. With
 .BR \-\-backup ,
 an existing destination is renamed aside before being replaced.
+.PP
+Operands are processed in order. When a later operand targets the same
+destination path as an earlier one, the earlier copy finishes first, so
+.BR \-n ,
+.BR \-u ,
+and
+.B \-i
+apply to the files it wrote.
 .SH OPTIONS
 .TP
 .BR \-r ", " \-R ", " \-\-recursive
