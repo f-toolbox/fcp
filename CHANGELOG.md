@@ -2,7 +2,7 @@
 
 All notable changes to `fcp` are documented here.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-27
 
 ### Changed
 
@@ -26,7 +26,9 @@ All notable changes to `fcp` are documented here.
   the 100 dirs x 20 files tree went from 26.7-27.1 ms to 18.4-18.5 ms across
   filesystems and from 14.8-14.9 ms to 8.5-8.6 ms on one filesystem; 1000 small
   files went from 17.2-17.6 ms to 15.8-16.1 ms; the 256 MiB file is unchanged
-  within noise.
+  within noise. On a 30,000-file tree (300 dirs x 100 files, `-a`, 30
+  interleaved runs per binary) the median wall time went from 860 ms to 782 ms,
+  while kernel CPU time rose from 1193 ms to 1306 ms.
 - `bench/bench-copy.sh` has an opt-in `LARGE_TREE_DIRS`/`LARGE_TREE_FILES`
   scenario; `scripts/stress-copy.sh` adds a `DEPTH` chain (default 300) copied
   under its 256-descriptor limit.
