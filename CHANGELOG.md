@@ -2,6 +2,26 @@
 
 All notable changes to `fcp` are documented here.
 
+## [0.3.0] - 2026-12-27
+
+### Added
+
+- `--sparse=WHEN` (`auto`, `always`, `never`) controls sparse destinations:
+  `auto` keeps source holes as before, `always` also turns long runs of zero
+  bytes into holes, and `never` writes fully allocated files. With
+  `--reflink=auto`, a mode other than `auto` skips the clone attempt;
+  `--reflink=always` combined with `--sparse=always` or `--sparse=never` is
+  rejected, as in GNU `cp`.
+
+### Changed
+
+- Requires `fmv-core` 0.1.2.
+
+### Fixed
+
+- README compatibility notes no longer list `--reflink` and `--sparse` as
+  missing.
+
 ## [0.2.2] - 2026-12-19
 
 ### Added

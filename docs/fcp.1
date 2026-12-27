@@ -1,4 +1,4 @@
-.TH FCP 1 "2026-12-16" "fcp" "User Commands"
+.TH FCP 1 "2026-12-27" "fcp" "User Commands"
 .SH NAME
 fcp \- fast, multi-threaded file copier for Linux
 .SH SYNOPSIS
@@ -15,8 +15,9 @@ several threads. Overwriting an existing destination goes through a temporary
 file in the destination directory followed by an atomic rename.
 .PP
 Mode, owner (when running as root), timestamps, extended attributes, POSIX
-ACLs, SELinux labels where permitted, symbolic links, sparse file holes, and
-hard links inside a copied tree are preserved by default. With
+ACLs, SELinux labels where permitted, symbolic links, sparse file holes (see
+.BR \-\-sparse ),
+and hard links inside a copied tree are preserved by default. With
 .BR \-\-backup ,
 an existing destination is renamed aside before being replaced.
 .SH OPTIONS
@@ -63,6 +64,22 @@ ioctl on the same filesystem. \fIWHEN\fR is
 (fail unless cloning succeeds), or
 .BR never
 (always copy data).
+.B \-\-reflink=always
+can be used only with
+.BR \-\-sparse=auto .
+.TP
+.BR \-\-sparse =\fIWHEN\fR
+Control creation of sparse files. \fIWHEN\fR is
+.BR auto
+(the default; keep the holes of a sparse source),
+.BR always
+(also turn long runs of zero bytes into holes), or
+.BR never
+(write a fully allocated destination). With
+.B \-\-reflink=auto
+(the default), any mode other than
+.B auto
+skips the clone attempt, because a clone keeps the source layout.
 .TP
 .BR \-b ", " \-\-backup [=\fICONTROL\fR]
 Back up each existing destination before replacing it. \fICONTROL\fR is one of
@@ -140,6 +157,9 @@ Recursively copy without overwriting existing files.
 .TP
 .B fcp \-\-json \-t /tmp/objects build/*.o
 Emit machine-readable events for a directory-target copy.
+.TP
+.B fcp \-\-sparse=always disk.img /mnt/images/
+Copy a disk image, turning runs of zero bytes into holes.
 .SH ENVIRONMENT
 .TP
 .B VERSION_CONTROL

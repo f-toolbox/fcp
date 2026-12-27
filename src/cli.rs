@@ -1,8 +1,8 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-pub use fmv_core::types::{BackupControl, BackupOptions, Overwrite, Preserve};
-use fmv_core::types::{parse_backup_control, parse_preserve, resolve_backup};
+pub use fmv_core::types::{BackupControl, BackupOptions, Overwrite, Preserve, SparseMode};
+use fmv_core::types::{parse_backup_control, parse_preserve, parse_sparse, resolve_backup};
 
 pub const MAX_THREADS: usize = 256;
 pub const DEFAULT_MAX_THREADS: usize = 8;
@@ -32,6 +32,7 @@ pub struct Options {
     pub backup: Option<BackupOptions>,
     pub preserve: Preserve,
     pub reflink: ReflinkMode,
+    pub sparse: SparseMode,
     pub verbose: bool,
     pub json: bool,
     pub dry_run: bool,
@@ -151,6 +152,12 @@ fn parse_long(
             state.reflink = parse_reflink(inline_value)?;
             Ok(None)
         }
+        "sparse" => {
+            let value =
+                inline_value.ok_or_else(|| "option --sparse requires a value".to_string())?;
+            state.sparse = parse_sparse(value)?;
+            Ok(None)
+        }
         "verbose" => {
             state.verbose = true;
             Ok(None)
@@ -268,6 +275,7 @@ struct ParseState {
     suffix: Option<OsString>,
     preserve: Preserve,
     reflink: ReflinkMode,
+    sparse: SparseMode,
     verbose: bool,
     json: bool,
     dry_run: bool,
@@ -287,6 +295,7 @@ pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Invocation, St
         suffix: None,
         preserve: Preserve::all(),
         reflink: ReflinkMode::Auto,
+        sparse: SparseMode::Auto,
         verbose: false,
         json: false,
         dry_run: false,
@@ -333,6 +342,10 @@ pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Invocation, St
         return Err("cannot combine --backup with --no-clobber (-n)".to_string());
     }
 
+    if state.reflink == ReflinkMode::Always && state.sparse != SparseMode::Auto {
+        return Err("--reflink=always can be used only with --sparse=auto".to_string());
+    }
+
     let backup = resolve_backup(state.backup_requested, state.backup_control, state.suffix)?;
 
     if operands.is_empty() {
@@ -360,6 +373,7 @@ pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Invocation, St
         backup,
         preserve: state.preserve,
         reflink: state.reflink,
+        sparse: state.sparse,
         verbose: state.verbose,
         json: state.json,
         dry_run: state.dry_run,
@@ -385,6 +399,7 @@ Copy files and directories.
   -u, --update                copy only when SOURCE is newer than DEST
   -p, --preserve[=ATTR_LIST]  preserve attributes (default: all)
       --reflink[=WHEN]        clone data with FICLONE (auto, always, never)
+      --sparse=WHEN           control creation of sparse files (auto, always, never)
   -b, --backup[=CONTROL]      make a backup of each existing destination file
   -S, --suffix=SUFFIX         override the usual backup suffix
   -v, --verbose               explain what is being done
@@ -421,7 +436,7 @@ const BASH_COMPLETIONS: &str = r#"_fcp() {
         -j|--threads|-S|--suffix|--generate-completions|--preserve)
             return 0
             ;;
-        --reflink)
+        --reflink|--sparse)
             COMPREPLY=( $(compgen -W "auto always never" -- "$cur") )
             return 0
             ;;
@@ -432,7 +447,7 @@ const BASH_COMPLETIONS: &str = r#"_fcp() {
     esac
 
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "-r -R --recursive -a --archive -f --force -i --interactive -n --no-clobber -u --update -p --preserve -b --backup -S --suffix -v --verbose --json --dry-run --reflink -t --target-directory -T --no-target-directory -j --threads --generate-completions -h --help -V --version" -- "$cur") )
+        COMPREPLY=( $(compgen -W "-r -R --recursive -a --archive -f --force -i --interactive -n --no-clobber -u --update -p --preserve -b --backup -S --suffix -v --verbose --json --dry-run --reflink --sparse -t --target-directory -T --no-target-directory -j --threads --generate-completions -h --help -V --version" -- "$cur") )
         return 0
     fi
 
@@ -455,6 +470,7 @@ _arguments \
     '(-b --backup -n --no-clobber)'{-b,--backup=}'[back up existing destination files]::control:(none off simple never existing nil numbered t)' \
     '(-S --suffix)'{-S,--suffix}'[override the usual backup suffix]:suffix:' \
     '--reflink=[clone data with FICLONE]:when:(auto always never)' \
+    '--sparse=[control creation of sparse files]:when:(auto always never)' \
     '-v[explain what is being done]' \
     '--verbose[explain what is being done]' \
     '--json[emit machine-readable JSON events]' \
@@ -478,6 +494,7 @@ complete -c fcp -s n -l no-clobber -d 'Do not overwrite an existing file'
 complete -c fcp -s u -l update -d 'Copy only when SOURCE is newer than DEST'
 complete -c fcp -s p -l preserve -x -d 'Preserve attributes'
 complete -c fcp -l reflink -x -a 'auto always never' -d 'Clone data with FICLONE'
+complete -c fcp -l sparse -x -a 'auto always never' -d 'Control creation of sparse files'
 complete -c fcp -s b -l backup -x -a 'none off simple never existing nil numbered t' -d 'Make a backup of each existing destination file'
 complete -c fcp -s S -l suffix -r -d 'Override the usual backup suffix'
 complete -c fcp -s v -l verbose -d 'Explain what is being done'
@@ -628,6 +645,63 @@ mod tests {
             ReflinkMode::Never
         );
         assert!(parse_args(&["--reflink=bogus", "a", "b"]).is_err());
+    }
+
+    #[test]
+    fn parses_sparse_mode() {
+        assert_eq!(run_options(&["a", "b"]).sparse, SparseMode::Auto);
+        assert_eq!(
+            run_options(&["--sparse=auto", "a", "b"]).sparse,
+            SparseMode::Auto
+        );
+        assert_eq!(
+            run_options(&["--sparse=always", "a", "b"]).sparse,
+            SparseMode::Always
+        );
+        assert_eq!(
+            run_options(&["--sparse=never", "a", "b"]).sparse,
+            SparseMode::Never
+        );
+        assert_eq!(
+            run_options(&["--sparse=never", "--sparse=always", "a", "b"]).sparse,
+            SparseMode::Always
+        );
+    }
+
+    #[test]
+    fn rejects_bad_sparse_values() {
+        assert!(parse_args(&["--sparse", "a", "b"]).is_err());
+        assert!(parse_args(&["--sparse", "always", "a", "b"]).is_err());
+        assert!(parse_args(&["--sparse=", "a", "b"]).is_err());
+        let error = parse_args(&["--sparse=bogus", "a", "b"]).err().unwrap();
+        assert!(error.contains("'bogus'"), "{error}");
+    }
+
+    #[test]
+    fn reflink_always_requires_sparse_auto() {
+        for sparse in ["--sparse=always", "--sparse=never"] {
+            let error = parse_args(&["--reflink=always", sparse, "a", "b"])
+                .err()
+                .unwrap();
+            assert_eq!(
+                error,
+                "--reflink=always can be used only with --sparse=auto"
+            );
+            assert!(parse_args(&[sparse, "--reflink=always", "a", "b"]).is_err());
+        }
+        assert_eq!(
+            run_options(&["--reflink=always", "--sparse=auto", "a", "b"]).reflink,
+            ReflinkMode::Always
+        );
+        for reflink in ["--reflink=auto", "--reflink=never", "--reflink"] {
+            for (sparse, expected) in [
+                ("--sparse=auto", SparseMode::Auto),
+                ("--sparse=always", SparseMode::Always),
+                ("--sparse=never", SparseMode::Never),
+            ] {
+                assert_eq!(run_options(&[reflink, sparse, "a", "b"]).sparse, expected);
+            }
+        }
     }
 
     #[test]

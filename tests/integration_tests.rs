@@ -757,3 +757,149 @@ fn reflink_always_fails_cleanly_across_devices() {
         "temp files left behind: {leftovers:?}"
     );
 }
+
+const SPARSE_CHUNK: usize = 1024 * 1024;
+
+fn allocated_bytes(path: &Path) -> u64 {
+    fs::metadata(path).unwrap().blocks() * 512
+}
+
+fn holes_supported(dir: &Path) -> bool {
+    let probe = dir.join("hole-probe.bin");
+    let file = File::create(&probe).unwrap();
+    file.set_len(4 * SPARSE_CHUNK as u64).unwrap();
+    file.sync_all().unwrap();
+    drop(file);
+    let supported = allocated_bytes(&probe) < SPARSE_CHUNK as u64;
+    fs::remove_file(&probe).unwrap();
+    supported
+}
+
+fn data_block(seed: u8) -> Vec<u8> {
+    (0..SPARSE_CHUNK)
+        .map(|i| ((i % 251) as u8 ^ seed) | 1)
+        .collect()
+}
+
+fn dense_payload_with_zero_runs() -> Vec<u8> {
+    let mut payload = data_block(3);
+    payload.extend(std::iter::repeat_n(0u8, 6 * SPARSE_CHUNK));
+    payload.extend(data_block(7));
+    payload.extend(std::iter::repeat_n(0u8, 4 * SPARSE_CHUNK));
+    payload
+}
+
+fn write_sparse_source(path: &Path) -> Vec<u8> {
+    let head = data_block(11);
+    let tail = data_block(13);
+    let mut file = File::create(path).unwrap();
+    file.write_all(&head).unwrap();
+    file.set_len(9 * SPARSE_CHUNK as u64).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &tail, 9 * SPARSE_CHUNK as u64).unwrap();
+    file.sync_all().unwrap();
+    let mut payload = head;
+    payload.extend(std::iter::repeat_n(0u8, 8 * SPARSE_CHUNK));
+    payload.extend(tail);
+    payload
+}
+
+fn copy_with_sparse(dir: &TestDir, mode: &str, source: &Path, name: &str) -> PathBuf {
+    let destination = dir.path.join(name);
+    let output = run(
+        &[
+            mode,
+            source.to_str().unwrap(),
+            destination.to_str().unwrap(),
+        ],
+        &dir.path,
+    );
+    assert!(output.status.success(), "{output:?}");
+    File::open(&destination).unwrap().sync_all().unwrap();
+    destination
+}
+
+#[test]
+fn sparse_always_punches_holes_in_zero_runs() {
+    let dir = TestDir::new("sparse_always");
+    if !holes_supported(&dir.path) {
+        return;
+    }
+    let payload = dense_payload_with_zero_runs();
+    let source = dir.file("dense.bin", &payload);
+    File::open(&source).unwrap().sync_all().unwrap();
+    let source_allocated = allocated_bytes(&source);
+    if source_allocated < payload.len() as u64 {
+        return;
+    }
+
+    let destination = copy_with_sparse(&dir, "--sparse=always", &source, "always.bin");
+    assert_eq!(fs::read(&destination).unwrap(), payload);
+    let destination_allocated = allocated_bytes(&destination);
+    assert!(
+        destination_allocated <= 4 * SPARSE_CHUNK as u64,
+        "expected holes: source {source_allocated} bytes, destination {destination_allocated} bytes"
+    );
+}
+
+#[test]
+fn sparse_never_fully_allocates_destination() {
+    let dir = TestDir::new("sparse_never");
+    if !holes_supported(&dir.path) {
+        return;
+    }
+    let source = dir.path.join("sparse.bin");
+    let payload = write_sparse_source(&source);
+    assert!(allocated_bytes(&source) < payload.len() as u64);
+
+    let destination = copy_with_sparse(&dir, "--sparse=never", &source, "never.bin");
+    assert_eq!(fs::read(&destination).unwrap(), payload);
+    let destination_allocated = allocated_bytes(&destination);
+    assert!(
+        destination_allocated >= payload.len() as u64,
+        "expected full allocation of {} bytes, got {destination_allocated}",
+        payload.len()
+    );
+}
+
+#[test]
+fn sparse_auto_keeps_source_holes() {
+    let dir = TestDir::new("sparse_auto");
+    if !holes_supported(&dir.path) {
+        return;
+    }
+    let source = dir.path.join("sparse.bin");
+    let payload = write_sparse_source(&source);
+
+    for (mode, name) in [("--sparse=auto", "auto.bin"), ("-v", "default.bin")] {
+        let destination = copy_with_sparse(&dir, mode, &source, name);
+        assert_eq!(fs::read(&destination).unwrap(), payload);
+        let destination_allocated = allocated_bytes(&destination);
+        assert!(
+            destination_allocated <= 4 * SPARSE_CHUNK as u64,
+            "{mode}: holes lost, destination has {destination_allocated} bytes allocated"
+        );
+    }
+}
+
+#[test]
+fn sparse_mode_conflicts_with_reflink_always() {
+    let dir = TestDir::new("sparse_reflink_conflict");
+    let source = dir.file("source.bin", b"payload");
+    let destination = dir.path.join("dest.bin");
+    let output = run(
+        &[
+            "--reflink=always",
+            "--sparse=never",
+            source.to_str().unwrap(),
+            destination.to_str().unwrap(),
+        ],
+        &dir.path,
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--reflink=always can be used only with --sparse=auto"),
+        "{stderr}"
+    );
+    assert!(!destination.exists());
+}

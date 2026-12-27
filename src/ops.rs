@@ -622,6 +622,7 @@ fn copy_file_job(
             chunk_threads,
             options.preserve,
             options.reflink,
+            options.sparse,
         )
     };
 
@@ -1026,6 +1027,7 @@ mod tests {
             backup: None,
             preserve: fmv_core::types::Preserve::all(),
             reflink: crate::cli::ReflinkMode::Auto,
+            sparse: crate::cli::SparseMode::Auto,
             verbose: false,
             json: false,
             dry_run: false,

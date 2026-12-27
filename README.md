@@ -46,6 +46,7 @@ fcp [OPTION]... -t DIRECTORY SOURCE...
 -u, --update                copy only when SOURCE is newer than DEST
 -p, --preserve[=ATTR_LIST]  preserve attributes (default: all)
     --reflink[=WHEN]        clone data with FICLONE (auto, always, never)
+    --sparse=WHEN           control creation of sparse files (auto, always, never)
 -b, --backup[=CONTROL]      back up each destination that would be overwritten
 -S, --suffix=SUFFIX         override the usual backup suffix
 -v, --verbose               explain what is being done
@@ -68,6 +69,7 @@ fcp -a project/ /mnt/backup/
 fcp -rn build/ /tmp/latest/
 fcp -b config.toml /etc/config.toml
 fcp --json -t /tmp/objects build/*.o
+fcp --sparse=always disk.img /mnt/images/
 ```
 
 ## How it works
@@ -79,8 +81,13 @@ fcp --json -t /tmp/objects build/*.o
   regular copy when reflinking is unsupported. `--reflink=always` fails unless
   the clone succeeds, and `--reflink=never` disables cloning.
 - Data is copied with `copy_file_range(2)`, falling back to `pread`/`pwrite`
-  when the kernel or filesystem refuses the range copy. Sparse files keep
-  their holes via `SEEK_DATA`/`SEEK_HOLE`.
+  when the kernel or filesystem refuses the range copy.
+- `--sparse=auto` (the default) keeps the holes of sparse sources via
+  `SEEK_DATA`/`SEEK_HOLE`. `--sparse=always` also turns long runs of zero bytes
+  into holes, and `--sparse=never` writes a fully allocated destination. Any
+  `--sparse` mode other than `auto` skips the `FICLONE` attempt of
+  `--reflink=auto`, because a clone keeps the source layout;
+  `--reflink=always` can be used only with `--sparse=auto`.
 - A fresh destination is written directly. Overwriting an existing destination
   goes through a temporary file in the destination directory and an atomic
   rename, so a failed overwrite leaves the previous file intact. A destination
@@ -152,8 +159,9 @@ AddressSanitizer/LeakSanitizer pass over real cross-device operations.
 Implemented: copy of files, directories (`-r`/`-R`), and symlinks; multiple
 sources; recursive copy with merge into existing destination directories;
 `-t`, `-T`, `-i`, `-n`, `-u`, `-v`, `-j`; `-p`, `-a`, `--preserve`;
-`-b`/`--backup`, `-S`/`--suffix`; `--json`, `--dry-run`; mode, ownership,
-timestamp, extended attribute, ACL, and hard-link preservation.
+`-b`/`--backup`, `-S`/`--suffix`; `--reflink`, `--sparse`; `--json`,
+`--dry-run`; mode, ownership, timestamp, extended attribute, ACL, and
+hard-link preservation.
 
 Differences from GNU `cp` by design:
 
@@ -162,9 +170,10 @@ Differences from GNU `cp` by design:
   place, so hard links to the previous destination keep the old contents.
 - Symbolic links are always copied as symlinks.
 
-Not implemented yet: `-L`/`-H` symlink dereferencing, `--reflink`, `--sparse`,
-`--remove-destination`, `--parents`, `--link`, `--symbolic-link`,
-`--strip-trailing-slashes`, and special-file (FIFO/device) copying.
+Not implemented yet: `-L`/`-H` symlink dereferencing, `--update=UPDATE`
+values, `--no-preserve`, `--remove-destination`, `--parents`, `--link`,
+`--symbolic-link`, `--strip-trailing-slashes`, and special-file (FIFO/device)
+copying.
 
 ## License
 

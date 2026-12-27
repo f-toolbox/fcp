@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use fmv_core::copy::{self, CopyOutcome};
 use fmv_core::fsops::{self, RenameOutcome};
-use fmv_core::types::Preserve;
+use fmv_core::types::{Preserve, SparseMode};
 
 use crate::cli::ReflinkMode;
 
@@ -124,16 +124,24 @@ pub fn copy_file(
     chunk_threads: usize,
     preserve: Preserve,
     mode: ReflinkMode,
+    sparse: SparseMode,
 ) -> io::Result<CopyOutcome> {
+    let regular_copy = || {
+        copy::copy_file_with_sparse(
+            source,
+            destination,
+            no_clobber,
+            chunk_threads,
+            preserve,
+            sparse,
+        )
+    };
     match mode {
-        ReflinkMode::Never => {
-            copy::copy_file(source, destination, no_clobber, chunk_threads, preserve)
-        }
+        ReflinkMode::Never => regular_copy(),
+        ReflinkMode::Auto if sparse != SparseMode::Auto => regular_copy(),
         ReflinkMode::Auto => match try_reflink(source, destination, no_clobber, preserve) {
             Ok(Some(outcome)) => Ok(outcome),
-            Ok(None) | Err(_) => {
-                copy::copy_file(source, destination, no_clobber, chunk_threads, preserve)
-            }
+            Ok(None) | Err(_) => regular_copy(),
         },
         ReflinkMode::Always => match try_reflink(source, destination, no_clobber, preserve)? {
             Some(outcome) => Ok(outcome),
